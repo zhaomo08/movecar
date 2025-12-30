@@ -1,0 +1,7 @@
+name = "movecar"
+main = "movecar.js"
+compatibility_date = "2024-01-01"
+
+[[kv_namespaces]]
+binding = "MOVE_CAR_STATUS"
+id = "38c8bb5625934ae38bdce10e07a517f5"

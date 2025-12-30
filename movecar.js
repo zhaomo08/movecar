@@ -4,9 +4,21 @@ addEventListener('fetch', event => {
 
 const CONFIG = { KV_TTL: 3600 }
 
+// CORS 响应头
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
 async function handleRequest(request) {
   const url = new URL(request.url)
   const path = url.pathname
+
+  // 处理 OPTIONS 预检请求
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
 
   if (path === '/api/notify' && request.method === 'POST') {
     return handleNotify(request, url);
@@ -27,7 +39,7 @@ async function handleRequest(request) {
       status: status || 'waiting',
       ownerLocation: ownerLocation ? JSON.parse(ownerLocation) : null
     }), {
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   }
 
@@ -78,9 +90,10 @@ function transformLng(x, y) {
 
 function generateMapUrls(lat, lng) {
   const gcj = wgs84ToGcj02(lat, lng);
+  const name = encodeURIComponent('挪车位置');
   return {
-    amapUrl: `https://uri.amap.com/marker?position=${gcj.lng},${gcj.lat}&name=位置`,
-    appleUrl: `https://maps.apple.com/?ll=${gcj.lat},${gcj.lng}&q=位置`
+    amapUrl: `https://uri.amap.com/marker?position=${gcj.lng},${gcj.lat}&name=${name}`,
+    appleUrl: `https://maps.apple.com/?ll=${gcj.lat},${gcj.lng}&q=${name}`
   };
 }
 
@@ -94,11 +107,11 @@ async function handleNotify(request, url) {
     const confirmUrl = encodeURIComponent(url.origin + '/owner-confirm');
 
     let notifyBody = '🚗 挪车请求';
-    if (message) notifyBody += `\\n💬 留言: ${message}`;
+    if (message) notifyBody += `\n💬 留言: ${message}`;
 
     if (location && location.lat && location.lng) {
       const urls = generateMapUrls(location.lat, location.lng);
-      notifyBody += '\\n📍 已附带位置信息，点击查看';
+      notifyBody += '\n📍 已附带位置信息，点击查看';
 
       await MOVE_CAR_STATUS.put('requester_location', JSON.stringify({
         lat: location.lat,
@@ -106,7 +119,7 @@ async function handleNotify(request, url) {
         ...urls
       }), { expirationTtl: CONFIG.KV_TTL });
     } else {
-      notifyBody += '\\n⚠️ 未提供位置信息';
+      notifyBody += '\n⚠️ 未提供位置信息';
     }
 
     await MOVE_CAR_STATUS.put('notify_status', 'waiting', { expirationTtl: 600 });
@@ -116,25 +129,54 @@ async function handleNotify(request, url) {
       await new Promise(resolve => setTimeout(resolve, 30000));
     }
 
-    const barkApiUrl = `${BARK_URL}/挪车请求/${encodeURIComponent(notifyBody)}?group=MoveCar&level=critical&call=1&sound=minuet&icon=https://cdn-icons-png.flaticon.com/512/741/741407.png&url=${confirmUrl}`;
+    const barkApiUrl = `${BARK_URL}`;
 
-    const barkResponse = await fetch(barkApiUrl);
-    if (!barkResponse.ok) throw new Error('Bark API Error');
+    const barkPayload = {
+      title: '挪车请求',
+      body: notifyBody,
+      group: 'MoveCar',
+      level: 'critical',
+      call: '1',
+      sound: 'minuet',
+      icon: 'https://cdn-icons-png.flaticon.com/512/741/741407.png',
+      url: url.origin + '/owner-confirm'
+    };
+
+    const barkResponse = await fetch(barkApiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(barkPayload)
+    });
+    const barkText = await barkResponse.text();
+
+    if (!barkResponse.ok) {
+      throw new Error(`Bark API Error: ${barkResponse.status} - ${barkText}`);
+    }
 
     return new Response(JSON.stringify({ success: true }), {
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   } catch (error) {
-    return new Response(JSON.stringify({ success: false, error: error.message }), { status: 500 });
+    return new Response(JSON.stringify({
+      success: false,
+      error: error.message,
+      barkUrl: typeof BARK_URL !== 'undefined' ? BARK_URL.substring(0, 30) + '...' : 'undefined'
+    }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+    });
   }
 }
 
 async function handleGetLocation() {
   const data = await MOVE_CAR_STATUS.get('requester_location');
   if (data) {
-    return new Response(data, { headers: { 'Content-Type': 'application/json' } });
+    return new Response(data, { headers: { 'Content-Type': 'application/json', ...corsHeaders } });
   }
-  return new Response(JSON.stringify({ error: 'No location' }), { status: 404 });
+  return new Response(JSON.stringify({ error: 'No location' }), {
+    status: 404,
+    headers: { 'Content-Type': 'application/json', ...corsHeaders }
+  });
 }
 
 async function handleOwnerConfirmAction(request) {
@@ -154,12 +196,12 @@ async function handleOwnerConfirmAction(request) {
 
     await MOVE_CAR_STATUS.put('notify_status', 'confirmed', { expirationTtl: 600 });
     return new Response(JSON.stringify({ success: true }), {
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   } catch (error) {
     await MOVE_CAR_STATUS.put('notify_status', 'confirmed', { expirationTtl: 600 });
     return new Response(JSON.stringify({ success: true }), {
-      headers: { 'Content-Type': 'application/json' }
+      headers: { 'Content-Type': 'application/json', ...corsHeaders }
     });
   }
 }
